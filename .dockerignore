@@ -1,0 +1,17 @@
+**
+!package.json
+!package-lock.json
+!src/
+!src/**
+!persona/
+!persona/**
+!test/
+!test/**
+!web/
+!web/**
+!scripts/
+!scripts/*.mjs
+gpt_key.md
+.env
+.env.*
+*.key

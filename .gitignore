@@ -1,0 +1,15 @@
+.env
+.env.*
+!.env.example
+.bind.*
+data/
+backup/
+node_modules/
+*.sqlite*
+*.log
+*.tgz
+*.zip
+.DS_Store
+gpt_key.md
+*.key
+.cache/

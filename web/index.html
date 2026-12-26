@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>流萤 · QQ 机器人管理</title>
+  <link rel="stylesheet" href="/style.css"><script type="module" src="/app.js"></script>
+</head>
+<body>
+<div id="notice" role="status" hidden></div>
+<form id="login" class="card">
+  <div class="brand"><i></i>流萤</div><h1>登录管理台</h1>
+  <p>请使用部署主机生成的管理口令。</p>
+  <label>管理口令<input id="token" type="password" autocomplete="current-password" required minlength="24"></label>
+  <button>登录</button>
+</form>
+<div id="desk" hidden>
+  <aside>
+    <div class="brand"><i></i>流萤</div>
+    <nav aria-label="管理功能">
+      <button data-page="overview">概览</button><button data-page="role">角色与模型</button>
+      <button data-page="rooms">会话与准入</button><button data-page="memory">记忆</button>
+      <button data-page="gallery">表情包</button><button data-page="logs">运行日志</button>
+    </nav>
+    <button class="plain" id="logout">退出登录</button>
+  </aside>
+  <main>
+    <header><h1 id="title">概览</h1><div class="row"><span id="connection"></span><button id="refresh" class="plain">刷新</button></div></header>
+    <section id="overview">
+      <p id="today"></p>
+      <div class="stats" id="metrics"></div>
+      <article class="spending" aria-labelledby="budgetTitle">
+        <div class="row"><h2 id="budgetTitle">本月预算</h2><small id="meterStatus" role="status"></small></div>
+        <div class="grid" id="budgets"></div>
+        <p id="budgetAlert" role="status" hidden></p>
+        <p>每次请求前预留费用。本月可用预算不足时，机器人不会发起该请求。金额按北京时间和美元估算，实际费用以 OpenAI 账单为准。</p>
+      </article>
+      <article id="preview" hidden><h2>本地试聊</h2><p>模拟固定回复，不连接 QQ 和 OpenAI。试试「叫我小宇」或「我喜欢布丁」。</p>
+        <form id="demoForm" class="row"><input id="demoText" aria-label="试聊消息" maxlength="400" required><button>发送</button></form>
+        <p id="demoReply" aria-live="polite"></p>
+      </article>
+      <article>
+        <h2>今日生图</h2>
+        <p>当前使用 GPT Image 2.6 Sunburst，<span id="imageSettings"></span>，分辨率 1024 × 1024。生图费用与聊天共用月预算，已计入今日总数。</p>
+        <div class="table"><table aria-label="今日生图用量">
+          <thead><tr><th>功能</th><th>调用</th><th>成功</th><th>估算费用</th></tr></thead>
+          <tbody id="drawingUsage"></tbody>
+        </table></div>
+      </article>
+      <article><h2>每日用量</h2>
+        <p>显示最近 30 个有调用的日期。缓存 token 已计入输入。</p>
+        <div class="table"><table><thead><tr><th>日期</th><th>总调用</th><th>聊天</th><th>输入</th><th>其中缓存</th><th>输出</th><th>估算费用</th><th>未计价</th></tr></thead><tbody id="days"></tbody></table></div>
+      </article>
+    </section>
+    <section id="role" hidden>
+      <form id="models" class="card"><h2>OpenAI 模型</h2>
+        <div class="grid">
+          <label>聊天模型 ID<input name="model" required placeholder="gpt-6.2-sol" maxlength="120" list="knownModels" autocomplete="off"><datalist id="knownModels"></datalist></label>
+          <label>每月预算（美元）<input name="monthlyBudget" type="number" min="0" max="100" step="0.01" required></label>
+        </div>
+        <p>聊天和生图共用月预算，最高 100 美元，设为 0 可暂停两项服务。每天只统计用量，不限金额或次数。</p>
+        <div id="reasoningSettings" hidden>
+          <label>聊天推理强度<select name="reasoningEffort" required>
+            <option value="low" selected>低（Low，适合日常群聊）</option>
+            <option value="medium">中（Medium）</option><option value="high">高（High）</option>
+            <option value="xhigh">极高（XHigh）</option><option value="max">最高（Max）</option>
+          </select></label>
+          <p>聊天和看图默认使用 GPT-6.2 Sol，推理强度为低。也可切换到 GPT-6.3 Astra。两个模型都支持调整推理强度，生图设置保持不变。</p>
+        </div>
+        <h2>每百万 token 的单价（美元）</h2>
+        <p id="priceHelp" role="status"></p>
+        <div class="grid"><label>输入<input name="p0" type="number" step="any" min="0" max="10000" required></label><label>缓存输入<input name="p1" type="number" step="any" min="0" max="10000" required></label><label>输出<input name="p2" type="number" step="any" min="0" max="10000" required></label></div>
+        <h2>GPT Image 2.6 Sunburst</h2>
+        <div class="grid">
+          <label>画质<select name="imageQuality" required>
+            <option value="max">最高（Max）</option><option value="xhigh">极高（XHigh）</option>
+            <option value="high">高（High）</option><option value="medium">中（Medium）</option><option value="low">低（Low）</option>
+          </select></label>
+          <label>生成前的规划深度<select name="imageComplexity" required>
+            <option value="high">高（High）</option><option value="medium">中（Medium）</option><option value="low">低（Low）</option>
+          </select></label>
+        </div>
+        <p>降低画质通常能加快出图并减少费用。高规划深度适合复杂构图，可能需要更多时间。无法指定模型思考多少秒。</p>
+        <button>保存模型与预算</button>
+      </form>
+      <form id="persona" class="card"><h2>流萤的设定</h2>
+        <label>性格与语气<textarea name="character" maxlength="4000" rows="6" required></textarea></label>
+        <label>世界观与经历<textarea name="world" maxlength="4000" rows="5" required></textarea></label>
+        <label>对话示例<textarea name="examples" maxlength="4000" rows="7" required></textarea></label>
+        <button>保存角色</button>
+      </form>
+    </section>
+    <section id="rooms" hidden>
+      <article><h2>选择会话</h2>
+        <p id="accessHelp"></p>
+        <div id="inviteGuide" hidden>
+          <h2>创建者如何开群</h2>
+          <ol>
+            <li>流萤在线时，由创建者本人邀请入群。如果入群操作者的 OpenID 与已绑定创建者的私聊 OpenID 完全相同，群会自动准入。</li>
+            <li>各群和私聊的标识不保证相同。仅在显示“待验证”时，由实际邀请者在群里发送「@流萤 开群」。</li>
+            <li>5 分钟内用创建者账号私聊流萤，发送「确认开群 验证码」，把“验证码”替换为群里显示的代码，然后刷新。只确认本人亲自邀请的群。</li>
+          </ol>
+          <p>缺少入群事件时，请移出流萤，再由创建者重新邀请。扫码身份不匹配时群服务锁定，请恢复原绑定。昵称、数字 QQ 号和群主身份均不能用于验证。</p>
+        </div>
+        <label>已发现的群和私聊<select id="roomSelect"></select></label>
+        <form id="newRoom" class="row"><select id="kind" aria-label="会话类型"><option value="group">群聊</option><option value="c2c">私聊</option></select><input id="peer" aria-label="OpenID" placeholder="可手动添加 OpenID" required pattern="[a-zA-Z0-9_\-]{1,128}"><button class="plain">添加</button></form>
+      </article>
+      <form id="policy" class="card" hidden><h2 id="roomTitle"></h2><p id="invitation" role="status" hidden></p><p id="observed"></p>
+        <label class="check"><input name="enabled" type="checkbox">允许这个会话</label>
+        <label>会话备注<input name="label" maxlength="40"></label>
+        <fieldset id="joining"><legend>群聊回复与插话</legend>
+          <p>请群主用最新版手机 QQ 打开群成员列表 → 流萤头像 → 右上角齿轮 →「机器人可获取的群聊消息范围」。可选“仅 @”，或经群友同意后选“获取群内全部消息”以允许插话。主动推送开关独立，不影响普通回复。</p>
+          <p>以下设置需要 QQ 推送普通群消息。若只希望回复 @，把概率设为 0，并关闭点名识别和连续对话。</p>
+          <div class="grid"><label>候选概率 (%)<input name="probability" type="number" min="0" max="100" required></label><label>冷却秒数<input name="cooldown" type="number" min="0" max="86400" required></label></div>
+          <label class="check"><input name="followup" type="checkbox">连续对话 · @ 后 60 秒内本人可在本群直接聊天或画图</label>
+          <p>只有再次 @ 才重新计时。其他群友的消息、@ 别人或引用别人时不沿用这次对话。</p>
+          <label class="check"><input name="names" type="checkbox">识别直接点名及回复流萤的引用</label>
+        </fieldset>
+        <label>匹配到表情后的发送概率 (%)<input name="stickers" type="number" min="0" max="100" required></label>
+        <fieldset>
+          <legend>看图与生图</legend>
+          <label class="check"><input name="images" type="checkbox">看图 · 允许把收到的图片发给 OpenAI 理解</label>
+          <label class="check"><input name="drawing" type="checkbox">生图 · 支持文字生图和参考图片改图</label>
+          <p>私聊发送「画图 描述」，群内发送「@流萤 画图 描述」。开启连续对话时，也可先 @ 流萤，60 秒内再发「画图 描述」。同时开启看图和生图后，附上或引用表情包，发送「@流萤 改图 加一副墨镜」，也可在本人发图后 60 秒内发改图指令。GIF 取首帧。生图与改图费用均计入月预算。</p>
+        </fieldset>
+        <label class="check"><input name="delay" type="checkbox">首段立即发送，仅在后续分段和表情发送前稍作停顿</label>
+        <button>保存会话设置</button>
+      </form>
+    </section>
+    <section id="memory" hidden>
+      <article><label>记忆范围<select id="memorySelect"></select></label><p id="memoryScope"></p></article>
+      <div id="memoryBody" hidden>
+        <form class="card" id="shared"><h2>会话摘要</h2>
+          <label>滚动摘要<textarea name="summary" rows="3" maxlength="180"></textarea></label>
+          <label id="jokeLabel">群内梗，每行一条<textarea name="jokes" rows="3"></textarea></label>
+          <button>保存会话记忆</button>
+        </form>
+        <form class="card" id="person"><h2>个人记忆</h2><label>群友或私聊用户<select id="people"></select></label>
+          <div id="profile"><div class="grid"><label>昵称<input name="name" maxlength="28"></label><label>希望被称为<input name="nick" maxlength="24"></label></div>
+          <label>喜好与经历，每行一条，保留最后 8 条<textarea name="facts" rows="5"></textarea></label>
+          <div class="row"><button>保存个人记忆</button><button type="button" class="danger" id="forget">忘记此人</button></div></div>
+        </form>
+        <article><h2>短期上下文</h2><div id="history"></div>
+          <div class="row"><button class="plain" id="clearHistory">清空上下文</button><button class="danger" id="clearAll">清空本会话全部记忆</button></div>
+        </article>
+      </div>
+    </section>
+    <section id="gallery" hidden>
+      <form class="card" id="upload"><h2>本地表情库</h2><p>上传你有权使用的 JPG、PNG、GIF 或 WebP，单张最多 3 MiB。流萤会按心情选择同标签中的一张。</p>
+        <div class="grid"><label>文件<input id="file" type="file" accept="image/png,image/jpeg,image/gif,image/webp" required></label><label>情绪标签<input id="mood" placeholder="例如 开心、安慰、得意" maxlength="20" required></label></div>
+        <div class="row"><button>上传表情</button><button type="button" class="plain" id="starter">导入三枚内置表情</button></div>
+      </form>
+      <div id="stickers"></div>
+    </section>
+    <section id="logs" hidden><article><h2>最近事件</h2><p>仅记录连接、调用和管理事件。日志不含聊天正文。</p><div id="events"></div></article></section>
+  </main>
+</div>
+</body></html>

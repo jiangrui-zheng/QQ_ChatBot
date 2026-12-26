@@ -1,0 +1,43 @@
+name: firefly-qq
+services:
+  firefly:
+    image: firefly-qq:local
+    build: .
+    init: true
+    restart: unless-stopped
+    stop_grace_period: 300s
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:size=48m,mode=1777
+    pids_limit: 96
+    mem_limit: 512m
+    environment:
+      ADMIN_TOKEN: "${ADMIN_TOKEN:?请先执行 bash deploy.sh init}"
+      FIREFLY_DEMO: "${FIREFLY_DEMO:-0}"
+      OPENAI_API_KEY: "${OPENAI_API_KEY:-}"
+      OPENAI_MODEL: "${OPENAI_MODEL:-gpt-6.2-sol}"
+      MONTHLY_BUDGET_USD: "${MONTHLY_BUDGET_USD:-100}"
+      QQ_APP_ID: "${QQ_APP_ID:-}"
+      QQ_APP_SECRET: "${QQ_APP_SECRET:-}"
+      QQ_GROUP_ACCESS: "${QQ_GROUP_ACCESS:-owner}"
+      QQ_OWNER_OPENID: "${QQ_OWNER_OPENID:-}"
+    ports:
+      - "127.0.0.1:${ADMIN_PORT:-8787}:8080"
+    volumes:
+      - botdata:/data
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8080/healthz',{signal:AbortSignal.timeout(3000)}).then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 8s
+    logging:
+      driver: json-file
+      options:
+        max-size: "5m"
+        max-file: "3"
+volumes:
+  botdata: {}
