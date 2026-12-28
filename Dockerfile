@@ -7,6 +7,7 @@ COPY --chown=node:node package.json package-lock.json ./
 RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund && npm cache clean --force
 COPY --chown=node:node src/ src/
 COPY --chown=node:node persona/ persona/
+COPY --chown=node:node roleplay.md ./
 COPY --chown=node:node web/ web/
 COPY --chown=node:node scripts/ scripts/
 COPY --chown=node:node test/ test/

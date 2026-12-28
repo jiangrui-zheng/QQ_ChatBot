@@ -6,9 +6,9 @@ import zipfile
 import re
 
 root = Path(__file__).resolve().parents[1]
-names = ['README.md', 'package.json', 'package-lock.json', 'Dockerfile', 'compose.yaml',
+names = ['README.md', 'roleplay.md', 'package.json', 'package-lock.json', 'Dockerfile', 'compose.yaml',
          '.gitignore', '.dockerignore', '.env.example', 'deploy.sh', 'local.sh', 'scripts/release.py']
-for pattern in ('src/*.mjs','scripts/*.mjs','test/*.mjs','persona/*.md','web/*.html','web/*.js','web/*.css'):
+for pattern in ('src/*.mjs','scripts/*.mjs','test/*.mjs','persona/*.md','web/*.html','web/*.js','web/*.css','web/features.png','docs/duet-speeds.html','docs/duet.gif'):
     names.extend(sorted(str(p.relative_to(root)) for p in root.glob(pattern)))
 files = {}
 for name in names:

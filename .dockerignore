@@ -5,6 +5,7 @@
 !src/**
 !persona/
 !persona/**
+!roleplay.md
 !test/
 !test/**
 !web/

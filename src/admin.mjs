@@ -12,6 +12,7 @@ export function admin({state,runtime,demo,avatarId=randomUUID}) {
   }
   function snapshot(){
     return {...meter(),prices:PRICE,persona:state.persona(),
+      personaSource:db.get('config','persona')?'panel':'files',
       groupAccess:state.invites.mode,
       rooms:db.list('rooms').map(([id])=>({id,...state.room(id)})).sort((a,b)=>(b.lastSeen??0)-(a.lastSeen??0)),
       stickers:db.list('stickers').map(([id,v])=>({id,...v})),
@@ -21,7 +22,8 @@ export function admin({state,runtime,demo,avatarId=randomUUID}) {
     const s=input.scope
     switch(path) {
       case '/api/status':return snapshot()
-      case '/api/meter':return meter()
+      case '/api/meter':return {...meter(),activity:db.list('rooms').map(([id,{lastSeen,normalAt,mentionAt}])=>
+        ({id,lastSeen,normalAt,mentionAt}))}
       case '/api/config':{
         const c=checkGlobal(input)
         db.put('config','global',c)
@@ -29,8 +31,13 @@ export function admin({state,runtime,demo,avatarId=randomUUID}) {
         break
       }
       case '/api/persona':
-        db.put('config','persona',checkPersona(input))
-        log('已更新角色配置')
+        if(input.action==='useFile'){
+          db.del('config','persona')
+          log('已恢复默认补充设定')
+        }else{
+          db.put('config','persona',checkPersona(input))
+          log('已更新角色补充设定')
+        }
         break
       case '/api/policy':
         state.policy(s,input)

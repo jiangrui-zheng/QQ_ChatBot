@@ -5,6 +5,8 @@ import {validId} from './chat.mjs'
 const scopes=new Set(['all','mention_and_context','only_mention'])
 export function groupStates(bot,state,runtime){
   const records=runtime.groupStates=Object.create(null)
+  // Keep only the latest full-stream event per admitted group, before chat filters.
+  const ingress=runtime.groupIngress=Object.create(null)
   const members=new Map(),pending=new Map(),retryAt=new Map()
   const known=s=>{
     if(!/^group:[a-zA-Z0-9_-]{1,128}$/.test(s))return false
@@ -48,12 +50,18 @@ export function groupStates(bot,state,runtime){
       if(s.startsWith('group:'))await refresh(s)
     }
   }
+  function track(msg,event){
+    if(msg.rawEventType!=='GROUP_MESSAGE_CREATE' || !validId(msg.groupOpenid))return
+    const s='group:'+msg.groupOpenid
+    if(state.room(s)?.enabled)ingress[s]=event
+  }
   function observe({eventType,data}){
     if(!['GROUP_BOT_RECV_SCOPE_CHANGE','GROUP_MSG_REJECT','GROUP_MSG_RECEIVE','GROUP_ADD_ROBOT','GROUP_DEL_ROBOT'].includes(eventType))return
     if(!validId(data?.group_openid))return
     const s='group:'+data.group_openid
     if(!known(s)||eventType==='GROUP_DEL_ROBOT'||eventType==='GROUP_ADD_ROBOT'){
       delete records[s]
+      delete ingress[s]
       members.delete(s)
       pending.delete(s)
       retryAt.delete(s)
@@ -67,5 +75,5 @@ export function groupStates(bot,state,runtime){
     }else next.proactive=eventType==='GROUP_MSG_RECEIVE'
     records[s]=next
   }
-  return {observe,refreshAll,identity}
+  return {observe,track,refreshAll,identity}
 }

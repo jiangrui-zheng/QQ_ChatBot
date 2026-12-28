@@ -46,7 +46,14 @@ export function checkPersona(p) {
 export function createState(db,basePersona,{model=DEFAULT_MODEL,owner='',groupAccess,monthlyBudget}={}) {
   const config=()=>checkGlobal(db.get('config','global') ?? {model,prices:Object.hasOwn(PRICE,model)?PRICE[model]:[0,0,0],monthlyBudget})
   checkGlobal(config())
-  const persona=()=>db.get('config','persona') ?? basePersona
+  // Panel settings override only the three editable supplements. Even a
+  // pre-upgrade SQLite profile cannot hide or replace the roleplay book.
+  function persona(){
+    const saved=db.get('config','persona')
+    if(!saved)return basePersona
+    const {character,world,examples}=saved
+    return {...basePersona,character,world,examples}
+  }
   const invites=invitations({db,owner,groupAccess,log,policy,defaults})
   // Omit superseded fields from old room configurations without touching chat history.
   function savedRoom(s){

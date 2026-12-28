@@ -17,6 +17,20 @@ export function qqURL(value) {
 export async function readImage(value,http=fetch,signal=AbortSignal.timeout(7500)) {
   const url=qqURL(value)
   if(!url)throw new RangeError('untrusted media')
+  const {bytes,mime}=await imageBytes(url,http,signal)
+  return 'data:'+mime+';base64,'+bytes.toString('base64')
+}
+
+// Keep the avatar CDN separate from attachment downloads. The app and member
+// IDs come from the bound QQ application and this message, never a typed URL.
+export async function readAvatar(appId,{uid},http=fetch,signal=AbortSignal.timeout(7500)){
+  if(typeof appId!=='string' || !/^\d{1,24}$/.test(appId) ||
+     typeof uid!=='string' || !/^[a-zA-Z0-9_-]{1,128}$/.test(uid))throw new RangeError('invalid avatar identifier')
+  const url='https://q.qlogo.cn/qqapp/'+appId+'/'+uid+'/640'
+  return (await imageBytes(url,http,signal)).bytes
+}
+
+async function imageBytes(url,http,signal){
   const res=await http(url,{redirect:'error',signal,credentials:'omit'})
   if(!res.ok || Number(res.headers.get('content-length'))>maxBytes) {
     await res.body?.cancel()
@@ -42,5 +56,5 @@ export async function readImage(value,http=fetch,signal=AbortSignal.timeout(7500
     if(bytes.length>maxBytes)throw new RangeError('image too large')
     mime='image/png'
   }
-  return 'data:'+mime+';base64,'+bytes.toString('base64')
+  return {bytes,mime}
 }

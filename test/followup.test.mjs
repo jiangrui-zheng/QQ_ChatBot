@@ -36,13 +36,18 @@ test('a bare mention lets the same sender chat and draw without touching other r
   assert.equal(f.usage().calls,3)
 })
 
-test('fixed window expires at 60 seconds, only a fresh real mention renews it',async()=>{
+test('active conversation renews for three minutes per turn, not on replays or casual name drops',async()=>{
   const f=setup()
   const first={...ordinary('1','嗨'),mentions:[{member_openid:'selfA'}]}
   assert.equal(await f.receive(first,'selfA'),'sent')
-  f.tick(59999)
+  f.tick(95000)
+  const reply=ordinary('continue','那后来呢')
+  assert.equal(await f.receive(reply),'sent')
+  f.tick(179999)
   assert.equal(await f.receive(draw('2')),'sent')
+  f.tick(179999)
   assert.equal(await f.receive(first,'selfA'),'duplicate')
+  assert.equal(await f.receive(reply),'duplicate')
   f.tick(1)
   assert.equal(await f.receive(draw('3')),'quiet')
   assert.equal(await f.receive(ordinary('4','嗨')),'quiet')
@@ -71,10 +76,14 @@ test('overlapping senders have independent timers and other mentions or third-pa
   assert.equal(await f.receive(ordinary('t','<@V> 你呢')),'quiet')
   assert.equal(f.usage().calls,2)
   assert.equal(await f.receive({...draw('quote'),refMsgIdx:'reply1'}),'sent')
-  f.tick(30000)
-  assert.equal(await f.receive(draw('u')),'quiet')
+  f.tick(160000)
+  assert.equal(await f.receive(draw('u')),'sent')
   assert.equal(await f.receive(draw('v','V')),'sent')
-  assert.equal(f.pictures.length,2)
+  f.tick(150000)
+  assert.equal(await f.receive(ordinary('still','然后呢')),'sent')
+  f.tick(30000)
+  assert.equal(await f.receive(draw('expired','V')),'quiet')
+  assert.equal(f.pictures.length,3)
 })
 
 test('a follow-up can draw immediately even when the first chat is still waiting', {timeout:3500},async()=>{
@@ -104,12 +113,15 @@ test('queue time never changes eligibility and revocation invalidates queued req
   }}})
   const first=f.receive(event('one','画图 云朵'))
   await started.promise
-  f.tick(59000)
+  f.tick(179000)
   const next=f.receive(draw('two'))
-  f.tick(2000)
+  f.tick(190000)
   release.resolve()
   assert.deepEqual(await Promise.all([first,next]),['sent','sent'])
-  assert.equal(await f.receive(draw('three')),'quiet')
+  f.tick(170000)
+  assert.equal(await f.receive(draw('three')),'sent')
+  f.tick(180000)
+  assert.equal(await f.receive(draw('four')),'quiet')
   const g=setup()
   const cancelled=g.receive(event('a','在吗'))
   const queued=g.receive(draw('b'))
@@ -118,6 +130,26 @@ test('queue time never changes eligibility and revocation invalidates queued req
   assert.deepEqual(await Promise.all([cancelled,queued]),['revoked','revoked'])
   assert.equal(await g.receive(draw('c')),'quiet')
   assert.equal(g.usage().calls,0)
+})
+
+test('ending one conversation is immediate and a late acknowledgement cannot reopen it',async()=>{
+  const started=Promise.withResolvers(), finish=Promise.withResolvers()
+  const f=setup({ask:async()=>{
+    started.resolve()
+    await finish.promise
+    return {turn:{reply:true,parts:['我在呢']},usage:{input_tokens:5,output_tokens:6}}
+  }})
+  const intro=f.receive(event('i','最近怎么样'))
+  await started.promise
+  const stop=f.receive(ordinary('s','结束续聊'))
+  finish.resolve()
+  assert.equal(await intro,'sent')
+  assert.equal(await stop,'quiet')
+  assert.equal(await f.receive(ordinary('q','今天天气真好')),'quiet')
+  assert.equal(await f.receive(event('restart','能继续吗')),'sent')
+  assert.equal(await f.receive(ordinary('again','那你呢')),'sent')
+  assert.equal(await f.receive(ordinary('done','不用回了。')),'quiet')
+  assert.equal(await f.receive(draw('no')),'quiet')
 })
 
 test('per-group opt-out, memory reset, disabled drawing and budgets apply to follow-ups',async()=>{

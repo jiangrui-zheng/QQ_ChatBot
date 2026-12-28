@@ -5,6 +5,7 @@ import {join} from 'node:path'
 import {openStore} from '../src/storage.mjs'
 import {createState,dayKey,defaults} from '../src/state.mjs'
 import {engine} from '../src/engine.mjs'
+import {loadPersona} from '../src/persona.mjs'
 import {complete,DEFAULT_MODEL} from '../src/chat.mjs'
 import {randomUUID} from 'node:crypto'
 
@@ -15,10 +16,12 @@ if(!env.OPENAI_API_KEY)throw Error('项目未配置 OPENAI_API_KEY')
 const dir=env.DATA_DIR||'./data'
 mkdirSync(dir,{recursive:true,mode:0o700})
 const db=openStore(':memory:',join(dir,'billing.sqlite'))
-const persona=Object.fromEntries(['character','world','examples'].map(k=>[k,readFileSync('persona/'+k+'.md','utf8')]))
+const persona=loadPersona()
 if(env.QQ_APP_ID && /^[A-Za-z0-9_-]{1,128}$/.test(env.QQ_APP_ID)){
   const live=openStore(join(dir,'qq-'+env.QQ_APP_ID+'.sqlite'))
   const configured=live.get('config','global')
+  const saved=live.get('config','persona')
+  if(saved)db.put('config','persona',saved)
   live.close()
   if(configured)db.put('config','global',configured)
 }

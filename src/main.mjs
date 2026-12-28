@@ -1,8 +1,9 @@
-import {mkdirSync,readFileSync} from 'node:fs'
+import {mkdirSync} from 'node:fs'
 import {join} from 'node:path'
 import {openStore} from './storage.mjs'
 import {DEFAULT_MODEL,validId} from './chat.mjs'
-import {createState,checkPersona} from './state.mjs'
+import {createState} from './state.mjs'
+import {loadPersona} from './persona.mjs'
 import {webServer} from './http.mjs'
 import {admin} from './admin.mjs'
 import {offline,online} from './runtime.mjs'
@@ -15,15 +16,14 @@ if(!demo && (!validId(env.QQ_APP_ID) || !env.QQ_APP_SECRET || !env.OPENAI_API_KE
   console.error('缺少 QQ 机器人凭据或 OPENAI_API_KEY。详见 README。')
   process.exit(1)
 }
-const defaults=Object.fromEntries(['character','examples','world'].map(name=>[name,
-  readFileSync(new URL('../persona/'+name+'.md',import.meta.url),'utf8')]))
+const defaults=loadPersona()
 mkdirSync(data,{recursive:true,mode:0o700})
 const db=openStore(join(data,demo?'demo.sqlite':'qq-'+env.QQ_APP_ID+'.sqlite'),demo?undefined:join(data,'billing.sqlite'))
 const instance=demo?'demo':'qq-'+env.QQ_APP_ID
 const previous=db.get('meta','instance')
 if(previous && previous!==instance)throw Error('数据库与当前机器人不匹配')
 db.put('meta','instance',instance)
-const state=createState(db,checkPersona(defaults),{model:env.OPENAI_MODEL||DEFAULT_MODEL,
+const state=createState(db,defaults,{model:env.OPENAI_MODEL||DEFAULT_MODEL,
   groupAccess:demo?'manual':(env.QQ_GROUP_ACCESS??'owner'),
   owner:!demo?env.QQ_OWNER_OPENID:'',monthlyBudget:Number(env.MONTHLY_BUDGET_USD||100)})
 const runtime={demo,connection:'初始化',started:new Date().toISOString()}

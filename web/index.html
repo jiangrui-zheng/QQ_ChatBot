@@ -83,10 +83,19 @@
         <button>保存模型与预算</button>
       </form>
       <form id="persona" class="card"><h2>流萤的设定</h2>
+        <p>每次对话都会合并 roleplay.md 和下方三栏补充设定。保存只会更新面板中的补充内容，原文件保持不变。</p>
+        <details>
+          <summary>查看角色主设定 · roleplay.md</summary>
+          <label>文件原文（只读）<textarea id="roleplayPreview" readonly rows="12"></textarea></label>
+        </details>
+        <p id="personaSource" role="status"></p>
         <label>性格与语气<textarea name="character" maxlength="4000" rows="6" required></textarea></label>
         <label>世界观与经历<textarea name="world" maxlength="4000" rows="5" required></textarea></label>
         <label>对话示例<textarea name="examples" maxlength="4000" rows="7" required></textarea></label>
-        <button>保存角色</button>
+        <div class="row">
+          <button>保存补充设定</button>
+          <button type="button" id="useFilePersona" class="plain" hidden>恢复默认补充设定</button>
+        </div>
       </form>
     </section>
     <section id="rooms" hidden>
@@ -108,19 +117,22 @@
         <label class="check"><input name="enabled" type="checkbox">允许这个会话</label>
         <label>会话备注<input name="label" maxlength="40"></label>
         <fieldset id="joining"><legend>群聊回复与插话</legend>
-          <p>请群主用最新版手机 QQ 打开群成员列表 → 流萤头像 → 右上角齿轮 →「机器人可获取的群聊消息范围」。可选“仅 @”，或经群友同意后选“获取群内全部消息”以允许插话。主动推送开关独立，不影响普通回复。</p>
-          <p>以下设置需要 QQ 推送普通群消息。若只希望回复 @，把概率设为 0，并关闭点名识别和连续对话。</p>
+          <p>请群主用最新版手机 QQ 打开群成员列表 → 流萤头像 → 右上角齿轮 →「机器人可获取的群聊消息范围」。可选“仅 @”，或经群友同意后选“获取群内全部消息”以支持免 @ 续聊和插话。主动推送开关独立，不影响普通回复。</p>
+          <p>以下设置需要 QQ 推送普通群消息。普通聊天只回复 @ 时，把概率设为 0，并关闭点名识别和连续对话。头像梗图单独识别。</p>
           <div class="grid"><label>候选概率 (%)<input name="probability" type="number" min="0" max="100" required></label><label>冷却秒数<input name="cooldown" type="number" min="0" max="86400" required></label></div>
-          <label class="check"><input name="followup" type="checkbox">连续对话 · @ 后 60 秒内本人可在本群直接聊天或画图</label>
-          <p>只有再次 @ 才重新计时。其他群友的消息、@ 别人或引用别人时不沿用这次对话。</p>
+          <label class="check"><input name="followup" type="checkbox">连续对话 · @ 流萤后 3 分钟内可直接聊天或画图</label>
+          <p>从 QQ 的 @ 列表中选中流萤后，仅本人可在本群续聊。每次续聊或流萤成功回复后，重新计时 3 分钟。@ 别人或引用别人的消息时不沿用这次对话。发送「结束续聊」即可停止。</p>
           <label class="check"><input name="names" type="checkbox">识别直接点名及回复流萤的引用</label>
         </fieldset>
         <label>匹配到表情后的发送概率 (%)<input name="stickers" type="number" min="0" max="100" required></label>
         <fieldset>
-          <legend>看图与生图</legend>
+          <legend>看图、生图与动图</legend>
           <label class="check"><input name="images" type="checkbox">看图 · 允许把收到的图片发给 OpenAI 理解</label>
-          <label class="check"><input name="drawing" type="checkbox">生图 · 支持文字生图和参考图片改图</label>
-          <p>私聊发送「画图 描述」，群内发送「@流萤 画图 描述」。开启连续对话时，也可先 @ 流萤，60 秒内再发「画图 描述」。同时开启看图和生图后，附上或引用表情包，发送「@流萤 改图 加一副墨镜」，也可在本人发图后 60 秒内发改图指令。GIF 取首帧。生图与改图费用均计入月预算。</p>
+          <label class="check"><input name="drawing" type="checkbox">生图 · 支持文字生图、参考图片改图和制作 GIF</label>
+          <p>私聊发送「画图 描述」，群内发送「@流萤 画图 描述」。续聊期间可省略 @。同时开启看图和生图后，附上或引用表情包，发送「@流萤 改图 加一副墨镜」。直接使用本人最近发的图片时，请在发图后 60 秒内发送改图指令，续聊不会延长这个时限。GIF 取首帧。生图与改图费用均计入月预算。</p>
+          <p><strong>头像梗图</strong>　群内发「@流萤 功能」查看功能图，发「梗图菜单」查看 30 种模板。从 QQ 列表选一位群友，发「@群友 猛撅」「大撅 @群友」「贴贴 @群友」或「随机梗图 @群友」，指令和 @ 可以交换顺序。撅系列为白底黑线双头像动图，速度从慢到快为轻撅、撅、猛撅、大撅、狠撅。全程本地合成，需同时开启看图和生图。只要 QQ 推送普通消息就不必 @ 流萤，不受点名、续聊及插话设置影响。</p>
+          <p><strong>制作 GIF</strong>　同时开启看图和生图后，附图或引用图片发送「@流萤 动图 弹跳」。左右摇晃、弹跳、旋转、闪烁、摇摆、缩放在本机完成，无需模型费用。</p>
+          <p>「动图 眨眼」「动图 挥手」和「AI动图 动作描述」会调用一次图片编辑接口，生成四个动作画面再合成循环 GIF。费用计入生图明细。发「动图 帮助」查看用法。</p>
         </fieldset>
         <label class="check"><input name="delay" type="checkbox">首段立即发送，仅在后续分段和表情发送前稍作停顿</label>
         <button>保存会话设置</button>

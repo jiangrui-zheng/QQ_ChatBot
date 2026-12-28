@@ -2,7 +2,7 @@ import {groupStates} from './group-states.mjs'
 import {complete,cleanTurn} from './chat.mjs'
 import {engine} from './engine.mjs'
 import {mediaServices} from './media-actions.mjs'
-import {readImage} from './media.mjs'
+import {readImage,readAvatar} from './media.mjs'
 import {defaults} from './state.mjs'
 import {randomUUID} from 'node:crypto'
 
@@ -44,7 +44,7 @@ export async function online({state,runtime,env,controller,SDK,callOpenAI=comple
   const {QQBot,GatewayErrorCode}=SDK
   const appId=env.QQ_APP_ID
   const bot=new QQBot({appId,appSecret:env.QQ_APP_SECRET,intents:1<<25})
-  const receive=engine({state,appId,bot,readImage,media:mediaServices(env.OPENAI_API_KEY),ask:body=>callOpenAI(body,env.OPENAI_API_KEY)})
+  const receive=engine({state,appId,bot,readImage,readAvatar:peer=>readAvatar(appId,peer),media:mediaServices(env.OPENAI_API_KEY),ask:body=>callOpenAI(body,env.OPENAI_API_KEY)})
   const status=label=>{runtime.connection=label;state.log(label);console.info(label)}
   const groups=groupStates(bot,state,runtime)
   function connected(label){
@@ -76,8 +76,10 @@ export async function online({state,runtime,env,controller,SDK,callOpenAI=comple
     const receivedAt=Date.now()
     const event={at:new Date(receivedAt).toISOString(),type:group?
       (msg.rawEventType==='GROUP_AT_MESSAGE_CREATE'?'群 @ 事件':'群全量事件'):'私聊事件',result:'processing'}
-    if(group)runtime.lastGroupEvent=event
-    else if(msg.kind==='c2c')runtime.lastPrivateEvent=event
+    if(group){
+      runtime.lastGroupEvent=event
+      groups.track(msg,event)
+    }else if(msg.kind==='c2c')runtime.lastPrivateEvent=event
     const task=group?
       groups.identity(msg.groupOpenid).then(id=>receive(msg,id,receivedAt)):receive(msg,undefined,receivedAt)
     active.add(task)

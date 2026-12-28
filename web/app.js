@@ -19,7 +19,8 @@ function safe(fn) {
   }
 }
 function lock(){
-  session='';snapshot=memory=undefined;revision++;meterVersion++
+  session='';snapshot=undefined;revision++;meterVersion++
+  clearMemoryView()
   $('desk').hidden=true;$('login').hidden=false
 }
 async function api(name,data={},bearer=session) {
@@ -121,6 +122,8 @@ async function updateMeter(force=false){
     if(!session || version!==meterVersion)return
     // Keep in-progress forms intact while refreshing counters.
     Object.assign(snapshot,{usage:data.usage,days:data.days,budget:data.budget,runtime:data.runtime})
+    const activity=new Map(data.activity?.map(item=>[item.id,item]))
+    for(const room of snapshot.rooms)Object.assign(room,activity.get(room.id))
     renderMeter(data)
     showObservation()
   }catch{
@@ -151,7 +154,7 @@ async function refresh(current) {
   $('knownModels').replaceChildren(...Object.keys(data.prices).map(k=>new Option(Object.hasOwn(reasoningModels,k)?reasoningModels[k]:k,k)))
   fill($('models'),{reasoningEffort:'low',...imageDefaults,...data.config})
   showPricing(data.config.model,data.config.prices)
-  fill($('persona'),data.persona)
+  renderPersona(data)
   const restricted=creatorMode()
   $('inviteGuide').hidden=!restricted
   $('accessHelp').textContent=(restricted
@@ -211,7 +214,27 @@ $('models').onsubmit=safe(async()=>{
   await updateMeter(true)
   note('模型与预算已更新')
 })
-$('persona').onsubmit=safe(async()=>{await api('persona',values($('persona')));note('角色设定已保存')})
+function renderPersona({persona,personaSource}) {
+  const fromPanel=personaSource==='panel'
+  const {character,world,examples,roleplay}=persona
+  fill($('persona'),{character,world,examples})
+  $('roleplayPreview').value=roleplay??''
+  $('personaSource').textContent=fromPanel?'当前使用面板保存的补充设定':'当前使用默认补充设定'
+  $('useFilePersona').hidden=!fromPanel
+}
+async function savePersona(input,message) {
+  await api('persona',input)
+  const {persona,personaSource}=await api('status')
+  if(!session || !snapshot)return
+  Object.assign(snapshot,{persona,personaSource})
+  renderPersona(snapshot)
+  note(message)
+}
+$('persona').onsubmit=safe(()=>savePersona(values($('persona')),'补充设定已保存'))
+$('useFilePersona').onclick=safe(()=>{
+  if(confirm('恢复默认补充设定？这会清除面板保存的补充设定和未保存的修改，仍会保留 roleplay.md 主设定。'))
+    return savePersona({action:'useFile'},'已恢复默认补充设定，仍使用 roleplay.md')
+})
 
 const roomFeatureDefaults={images:true,drawing:true,followup:true}
 const invitationLabels={
@@ -255,12 +278,23 @@ function showObservation(){
   const usage=snapshot.usage.scopes[r.id]
   $('observed').textContent='今日总调用 '+(usage?.calls??0)+' 次　其中聊天 '+chatCount(usage)+' 次　最近事件 '+stamp(r.lastSeen)+
     (group?'\n最近收到非 @ 消息　'+stamp(r.normalAt):'')
-  const status=group && snapshot.runtime.groupStates?.[r.id]
-  if(status){
-    const scopes={all:'接收全部消息',only_mention:'仅 @',mention_and_context:'@ 和上下文',unknown:'腾讯未明确返回'}
-    const range=Object.hasOwn(scopes,status.scope)?scopes[status.scope]:scopes.unknown
-    const push=status.proactive===true?'已开启':status.proactive===false?'已关闭':'未知'
-    $('observed').textContent+='\nQQ 消息范围　'+range+'　主动推送　'+push+'（仅指主动推送，不代表回复权限）'
+  if(!group)return
+  const ingress=snapshot.runtime.groupIngress?.[r.id]
+  if(ingress){
+    const outcomes={processing:'处理中',ignored:'已过滤',quiet:'已收到，未触发回复',blocked:'未准入',revoked:'权限已变更',
+      duplicate:'重复消息',busy:'队列已满',sent:'已回复','send-error':'发送失败',silent:'选择不插话',reference:'需要有效素材或目标',
+      disabled:'功能未开启',budget:'预算不足','model-error':'模型调用失败',error:'处理失败'}
+    $('observed').textContent+='\n本次启动后最近的群全量事件（可能含 @）　'+stamp(ingress.at)+'　'+(outcomes[ingress.result]??'已处理')
+  }
+  const status=snapshot.runtime.groupStates?.[r.id]
+  const scopes={all:'接收全部消息',only_mention:'仅 @',mention_and_context:'@ 和上下文'}
+  const scope=Object.hasOwn(scopes,status?.scope)?status.scope:'unknown'
+  const push=status?.proactive===true?'已开启':status?.proactive===false?'已关闭':'未知'
+  $('observed').textContent+='\nQQ 消息范围　'+(scopes[scope]??'未确认')+'　主动推送　'+push+'（仅指主动推送，不代表回复权限）'
+  if(r.enabled && r.names)$('observed').textContent+='\n在本群直接发「流萤收件测试」，不用 @，不消耗模型额度。'
+  if(scope==='only_mention' || scope==='mention_and_context' || (scope==='unknown' && !r.normalAt)){
+    const reason=scope==='unknown'?'尚未观察到普通群消息。':''
+    $('observed').textContent+='\n'+reason+'如需免 @ 续聊，请群主征得群友同意后，在 QQ 选择「获取群内全部消息」。'
   }
 }
 $('roomSelect').onchange=showRoom
@@ -281,24 +315,37 @@ $('policy').onsubmit=safe(async()=>{
   await refresh();note('会话设置已保存')
 })
 function showPerson(){
-  const p=memory.people.find(x=>x.uid===$('people').value)
+  const p=memory?.people.find(x=>x.uid===$('people').value)
+  if(memory)memory.loadedUid=p?.uid
   $('profile').hidden=!p
-  if(p)fill($('person'),{...p,facts:p.facts.join('\n')})
+  fill($('person'),{name:p?.name??'',nick:p?.nick??'',facts:(p?.facts??[]).join('\n')})
+}
+function clearMemoryView(){
+  memory=undefined
+  $('memoryBody').hidden=true
+  $('people').replaceChildren()
+  showPerson()
+  fill($('shared'),{summary:'',jokes:''})
+  $('history').replaceChildren()
 }
 async function showMemory(data={}) {
-  const scope=$('memorySelect').value, id=++revision
-  $('memoryBody').hidden=true
+  const scope=$('memorySelect').value
+  const personal=data.action==='person'||data.action==='forget'
+  if(data.action && (!scope || memory?.scope!==scope || $('memoryBody').hidden ||
+    (personal && (!data.uid || data.uid!==memory.loadedUid))))throw Error('会话或成员已切换，请等待加载完成后重新操作')
+  const id=++revision, current=memory?.scope===scope?$('people').value:''
+  clearMemoryView()
   $('memoryScope').textContent=scope
   if(!scope)return
-  const result=await api('memory',{scope,...data})
+  const result=await api('memory',{...data,scope})
   if(id!==revision || scope!==$('memorySelect').value)return
-  memory=result
-  $('memoryBody').hidden=false
+  memory={...result,scope}
   fill($('shared'),{summary:memory.summary,jokes:memory.jokes.join('\n')})
   $('jokeLabel').hidden=scope.startsWith('c2c:')
-  select($('people'),memory.people.map(p=>[p.uid,(p.nick||p.name||'群友')+' · '+p.uid]))
+  select($('people'),memory.people.map(p=>[p.uid,(p.nick||p.name||'群友')+' · '+p.uid]),current)
   showPerson()
   $('history').replaceChildren(...memory.history.map(x=>el('p',stamp(x.at)+'　'+x.name+'　'+x.text)))
+  $('memoryBody').hidden=false
   if(data.action)note('记忆已更新')
 }
 $('memorySelect').onchange=safe(()=>showMemory())

@@ -9,11 +9,13 @@ const guide=new URL('../persona/drawing.md',import.meta.url)
 export function styleReference(text) {
   return /(?:参考|参照|照着?|按照?|根据|借鉴|模仿|沿用|用).{0,28}(?:画风|风格|笔触|配色|线条|上色方式)/su.test(text)
 }
-function instructions(description,edit) {
+const animationGuide=new URL('../persona/animation.md',import.meta.url)
+function instructions(description,edit,animation) {
   let rules
-  try {rules=readFileSync(guide,'utf8').trim()}
+  try {rules=readFileSync(animation?animationGuide:guide,'utf8').trim()}
   catch {throw Object.assign(new Error('missing drawing guide'),{notSent:true})}
   if(!rules || rules.length>2400)throw Object.assign(new RangeError('invalid drawing guide'),{notSent:true})
+  if(animation)return rules+'\n本次动作：'+description
   const mode=!edit?'只画描述中要求的主体，没有指定风格时使用细腻的彩色插画。':
     styleReference(description)?
       '参考画风创作。观察示例的线条粗细、色彩、比例、表情与留白，再按描述绘制新内容。不要沿用不相干的旧服装、道具或文字。按要求保留指定细节。':
@@ -46,16 +48,16 @@ export function validReference(value) {
   return imageType(bytes)===match[1] && bytes.toString('base64')===payload
 }
 
-export async function draw(prompt,key,http=fetch,reference,{imageQuality='max',imageComplexity='high'}={}) {
+export async function draw(prompt,key,http=fetch,reference,{imageQuality='max',imageComplexity='high',animation=false}={}) {
   const description=clip(prompt,400)
   if(!description)throw Object.assign(new RangeError('missing prompt'),{notSent:true})
   const edit=reference!==undefined
-  if(edit && !validReference(reference))throw Object.assign(new RangeError('invalid reference'),{notSent:true})
+  if((edit || animation) && !validReference(reference))throw Object.assign(new RangeError('invalid reference'),{notSent:true})
   const body={
     ...(edit?{images:[{image_url:reference}],store:false}:{}),
     model:drawingModel,n:1,size:'1024x1024',quality:imageQuality,complexity:imageComplexity,
     output_format:'jpeg',output_compression:85,
-    prompt:instructions(description,edit)
+    prompt:instructions(description,edit,animation)
   }
   const res=await http('https://api.openai.com/v1/images/'+(edit?'edits':'generations'),{
     method:'POST',redirect:'error',signal:AbortSignal.timeout(240000),

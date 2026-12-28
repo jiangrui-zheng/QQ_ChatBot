@@ -1,6 +1,11 @@
 import {addressedByName} from './firefly.mjs'
+import {breaksCharacter,inCharacter} from './identity.mjs'
 import {references} from './references.mjs'
+import {asksOutside,privacyReply} from './privacy.mjs'
 import {drawingRequest,sendDrawing} from './media-actions.mjs'
+import {avatarRequest,sendAvatar} from './avatar-meme.mjs'
+import {avatarNames} from './avatar-catalog.mjs'
+import {asksForFeatures,sendFeatures} from './feature-card.mjs'
 import {isVoiceAttachment} from '@tencent-connect/qqbot-nodejs/protocol'
 import { normalize, clip, requestBody, deliver } from './chat.mjs'
 import { dayKey, lines } from './state.mjs'
@@ -38,6 +43,7 @@ export function context(m,mem,trigger,moods,hasImage) {
   for(const x of mem.history.slice(compact?-24:-8).reverse()){
     if(left<=0)break
     if(x===original || (history[0]?.text===x.text && !x.bot))continue
+    if(x.bot && breaksCharacter(x.text))continue
     const text=clip(x.text,Math.min(140,left))
     left-=text.length
     history.unshift({who:x.bot?'流萤':x.name||'群友',sameSpeaker:x.uid===m.uid,text})
@@ -78,39 +84,57 @@ function limiter(max) {
   }
 }
 
-// Each real mention opens one fixed window. Nothing is persisted or shared
-// across rooms. The policy version also changes on removal or memory reset.
-const followupMs=60000
+// A real mention opens a rolling conversation only for this member in this room.
+// Matching is based on event time, but a long image job also leaves time to reply.
+const followupMs=180000
 function conversations() {
   const open=new Map()
   const key=m=>m.scope+':'+m.uid
+  function renew(entry,at) {
+    if(!entry || entry.closed || at<entry.at)return
+    const current=open.get(entry.id)
+    if(current && current!==entry)return
+    clearTimeout(entry.timer)
+    entry.at=at
+    entry.timer=setTimeout(()=>open.delete(entry.id),followupMs)
+    entry.timer.unref()
+    open.set(entry.id,entry)
+  }
+  function stop(m){
+    const id=key(m), entry=open.get(id)
+    if(!entry)return
+    entry.closed=true
+    clearTimeout(entry.timer)
+    open.delete(id)
+  }
   function start(m,r,at) {
     const id=key(m), previous=open.get(id)
     if(previous?.at>at)return
-    clearTimeout(previous?.timer)
-    const timer=setTimeout(()=>open.delete(id),followupMs)
-    timer.unref()
-    open.set(id,{at,version:r.version,timer})
+    if(previous && (r.version!==previous.version || at-previous.at>=followupMs))stop(m)
+    const entry=open.get(id)??{id,at,version:r.version}
+    renew(entry,at)
+    return entry
   }
   function matches(m,r,at,state) {
-    if(!m.group || m.at || !r?.enabled || !r.followup || m.other || /(?:^|\s)[@＠]\S/u.test(m.text))return false
+    if(!m.group || m.at || !r?.enabled || !r.followup)return false
+    if(m.other || /(?:^|\s)[@＠]\S/u.test(m.text))return false
     const entry=open.get(key(m))
     if(!entry || entry.version!==r.version || at<entry.at || at-entry.at>=followupMs)return false
     if(m.ref)return !!state.memory(m.scope).history.findLast(x=>x.id===m.ref || x.idx===m.ref)?.bot
     return !m.quote && !m.unresolvedQuote && !!(m.text || m.image)
   }
-  return {start,matches}
+  return {start,matches,renew,stop}
 }
 
 // Separate per-scope queues keep chat in order without waiting for image uploads.
-export function engine({state,appId,ask,bot,media,readImage=async()=>null,now=Date.now,random=Math.random,
+export function engine({state,appId,ask,bot,media,readImage=async()=>null,readAvatar=async()=>null,now=Date.now,random=Math.random,
   wait=ms=>new Promise(resolve=>setTimeout(resolve,ms)),decode=s=>Buffer.from(s,'base64')}) {
   const {db,log}=state, queues=new Map()
-  const limited=limiter(4), drawingLimited=limiter(2)
+  const limited=limiter(4), drawingLimited=limiter(2), templateLimited=limiter(2)
   const sessions=conversations(), pictures=references(), pending=new Set()
   async function handle(m,request,r,response,queue,startNext) {
     const s=m.scope, time=now()
-    if(response!==null)await queue.delivery
+    if(response!==null || m.privateQuery)await queue.delivery
     const live=state.room(s)
     if(!live || live.version!==r.version)return 'revoked'
     if(response!==null){
@@ -122,6 +146,19 @@ export function engine({state,appId,ask,bot,media,readImage=async()=>null,now=Da
     const mem=state.memory(s)
     if(mem.seen.includes(m.dedup))return 'duplicate'
     mem.seen=[...mem.seen,m.dedup].slice(-256)
+    if(m.stopFollowup){db.put('memory',s,mem);return 'quiet'}
+    if(m.featureCard){
+      db.put('memory',s,mem)
+      return sendFeatures(bot,m,allowed,log)
+    }
+    if(m.receiptTest){
+      db.put('memory',s,mem)
+      if(!m.at && !live.names)return 'quiet'
+      const text=m.at?(live.names?'收到的是 @ 消息。再单独发「流萤收件测试」试试吧。':'收到的是 @ 消息。这个群没有开启直接点名。'):
+        '收到啦，这条没有 @ 我。'
+      try{await bot.sendText(m.target,text);return 'sent'}
+      catch{log('QQ 收件测试回复失败',s);return 'send-error'}
+    }
     // After any await the other queue may have recorded an event or a reply.
     // Read and write the latest snapshot in the same synchronous turn.
     const update=change=>{
@@ -131,15 +168,29 @@ export function engine({state,appId,ask,bot,media,readImage=async()=>null,now=Da
       db.put('memory',s,current)
     }
     const record=(text,ack)=>update(current=>{
-      current.history.push({bot:true,text,at:now(),id:ack?.id,idx:ack?.ext_info?.ref_idx || ack?.msg_idx})
+      const at=now()
+      sessions.renew(m.conversation,at)
+      current.history.push({bot:true,text,at,id:ack?.id,idx:ack?.ext_info?.ref_idx || ack?.msg_idx})
       current.history=current.history.slice(-24)
     })
     if(request){
       db.put('memory',s,mem)
-      if(m.group && !m.at && !m.followup)return 'quiet'
+      if(m.group && !m.at && !m.followup && !m.memeCommand){
+        if(request.meme==='choose' && m.other)log('头像梗图未确认群友目标',s,request.reason)
+        return 'quiet'
+      }
+      if(request.meme)return sendAvatar({state,scope:s,r,allowed,readAvatar,readImage},m.target,bot,request,m.uid,record)
       return sendDrawing({state,scope:s,r,now,allowed,media,readImage},m.target,bot,request,record)
     }
     const trigger=decide(m,mem,r,time,random)
+    if(m.privateQuery){
+      // Keep only the delivery deduplication key. No transcript, profile update,
+      // attachment download, proactive interjection or model call.
+      db.put('memory',s,mem)
+      if(trigger!=='direct')return 'quiet'
+      try{await bot.sendText(m.target,privacyReply);return 'sent'}
+      catch{log('QQ 文本发送失败',s);return 'send-error'}
+    }
     const moods=trigger==='quiet'||r.stickers===0?[]:db.list('stickers').map(([,x])=>x.mood)
     const input=trigger==='quiet'?null:context(m,mem,trigger,[...new Set(moods)],false)
     mem.history.push({id:m.mid,idx:m.idx,uid:m.uid,name:m.name||'群友',
@@ -156,12 +207,14 @@ export function engine({state,appId,ask,bot,media,readImage=async()=>null,now=Da
     if(!allowed())return 'revoked'
     const cfg=state.config(), day=dayKey(now())
     const body=requestBody({model:cfg.model,reasoningEffort:cfg.reasoningEffort,persona:state.persona(),input,image})
+    if(m.followup)body.instructions+='\n这条是同一群友接着跟你说的话。沿用上文自然接话，不用重复问候或重新介绍自己，简短追问也要回应。'
     if(r.drawing){
+      if(m.group && r.images)body.instructions+='\nQQ 推送普通消息时，头像梗图直接发「@群友 翻转」或「撅 @群友」，不用 @我。只推送 @ 时再加上 @我。发「梗图菜单」可看指令，支持随机梗图和'+avatarNames+'。撅系列都是双头像人物动图，速度从慢到快依次为轻撅、撅、猛撅、大撅、狠撅。反撅交换角色，后撅镜像站位。在 QQ 列表里选一位群友，或引用我收到过的本群发言再 @我 发「翻转」。自己的可发「翻转我的头像」。只有程序能发送梗图。'
       const method=!m.group?'私聊发送':r.followup?
-        '群内同一条消息 @流萤 并发送，或在本人 @ 后 60 秒内另发（需 QQ 转发普通消息）':
+        '群内同一条消息 @流萤 并发送，或在本人 @ 开启的连续对话中另发（每轮续期 3 分钟，需 QQ 转发普通消息）':
         '群里 @流萤 并在同一条消息里发送'
       body.instructions+='\n若被问到画图方法，指令为「画图 描述」。'+method+'。只有程序会出图。对话中不要声称正在绘图、已经发送图片或开始后台任务。除非对方明确要提示词，不要用长篇画图提示词代替答复。'
-      if(r.images)body.instructions+='可以附上表情包图片或引用图片，发送「改图 要求」，也可在自己发图后 60 秒内发改图指令。内置表情没原图时请对方发截图，动图只参考首帧。'
+      if(r.images)body.instructions+='可以附上表情包图片或引用图片，发送「改图 要求」，也可在自己发图后 60 秒内发改图指令。内置表情没原图时请对方发截图，动图只参考首帧。制作循环 GIF 要附图或引用图片。发「动图 左右摇晃」可本地处理，也支持弹跳、旋转、闪烁、摇摆、缩放。「动图 眨眼」「动图 挥手」或「AI动图 动作描述」会使用一次改图额度。不要声称已在制作或发送。'
     }
     const held=state.reserve(s,join,cfg,r,day,body)
     if(typeof held==='string'){
@@ -177,7 +230,7 @@ export function engine({state,appId,ask,bot,media,readImage=async()=>null,now=Da
       log('模型调用失败',s,Number.isInteger(error?.status)?error.status:'网络或超时')
       return 'model-error'
     }
-    const out=result.turn
+    const out=result.turn?.reply?inCharacter(result.turn,input):result.turn
     state.bill(day,cfg,result.usage,Boolean(out),held)
     if(!allowed())return 'revoked'
     if(!out) {log('模型未返回完整结构',s); return 'invalid'}
@@ -223,37 +276,52 @@ export function engine({state,appId,ask,bot,media,readImage=async()=>null,now=Da
     })))return 'ignored'
     const s=m.scope
     try {
-      // Decide before either queue waits for GPT or an image upload. A follow-up
+      // Decide before any queue waits for GPT or an image upload. A follow-up
       // never changes m.at, so it cannot grant any invitation privileges.
       const id=s+':'+m.dedup
       if(pending.has(id))return 'duplicate'
       const r=state.discover(m,receivedAt)
-      m.followup=sessions.matches(m,r,receivedAt,state)
-      const request=drawingRequest(m)
-      const drawing=request && (!m.group || m.at || m.followup)
-      const key=drawing?'drawing:'+s:s
+      m.featureCard=asksForFeatures(m)
+      m.privateQuery=asksOutside(m)
+      const avatar=m.privateQuery?undefined:avatarRequest(m,raw,appId,memberId,
+        ()=>r?.enabled && r.images && r.drawing?state.memory(s).history:[])
+      // A verified peer plus a local command works independently of chat
+      // triggers. It cannot create or extend a window for paid requests.
+      m.memeCommand=avatar?.mentioned===true || !!(avatar?.menu && r?.images && r?.drawing)
+      m.followup=!m.memeCommand && sessions.matches(m,r,receivedAt,state)
+      const request=m.privateQuery?undefined:avatar??drawingRequest(m)
+      const drawing=request && (!m.group || m.at || m.followup || m.memeCommand)
+      m.receiptTest=m.group && !m.ref && !m.unresolvedQuote && !m.attachedImage &&
+        (m.at? /^(?:小?流萤\s*)?收件测试$/u.test(m.text):!m.other && /^小?流萤\s*收件测试$/u.test(m.text))
+      // Slow model calls must not hold up this room's local templates or receipt test.
+      const local=m.featureCard || m.receiptTest || (drawing && (request.meme || (request.animation && request.animation!=='ai')))
+      const key=local?'template:'+s:drawing?'drawing:'+s:s
       const q=queues.get(key)??{tail:Promise.resolve(),delivery:Promise.resolve(),size:0}
       if(q.size>=12 || pending.size>=64){log('队列已满，跳过',s);return 'busy'}
       const response=state.invites.command(m,r,receivedAt)
-      if(response===null){
-        if(!r?.enabled)return 'blocked'
-        if((m.attachedImage || (m.group && m.at && r.followup)) && state.memory(s).seen.includes(m.dedup))return 'duplicate'
-        if(drawing)request.source=pictures.resolve(m,r,receivedAt,request.edit)
+      if(response==='' || (response===null && !r?.enabled))return 'blocked'
+      if(response===null && !m.privateQuery && !m.receiptTest && !m.featureCard){
+        const continuing=m.group && !m.memeCommand && r.followup && (m.at || m.followup)
+        if((m.attachedImage || continuing) && state.memory(s).seen.includes(m.dedup))return 'duplicate'
+        if(drawing && !avatar)request.source=pictures.resolve(m,r,receivedAt,request.edit)
         if(!request && r.images && m.ref && !m.attachedImage && !m.image){
           m.image=pictures.resolve(m,r,receivedAt,false)
         }
-        pictures.remember(m,r,receivedAt)
-        if(m.group && m.at && r.followup){
-          sessions.start(m,r,receivedAt)
+        if(!avatar)pictures.remember(m,r,receivedAt)
+        if(continuing){
+          m.stopFollowup=/^\/?(?:结束续聊|停止续聊|结束对话|先不聊了|不用再?回(?:复)?了)[。！!]*$/u.test(m.text)
+          if(m.stopFollowup)sessions.stop(m)
+          else m.conversation=sessions.start(m,r,receivedAt)
         }
-      }else if(!response)return 'blocked'
+      }
       pending.add(id)
       q.size++
       // The next turn may start as soon as QQ acknowledges the first part.
       // Keep the full task pending for deduplication and graceful shutdown.
       const next=Promise.withResolvers()
       const run=()=>limited(()=>handle(m,request,r,response,q,next.resolve))
-      const finished=q.tail.then(()=>drawing?drawingLimited(run):run()).catch(()=>{
+      const schedule=local?templateLimited:drawing?drawingLimited:null
+      const finished=q.tail.then(()=>schedule?schedule(run):run()).catch(()=>{
         log('处理事件发生错误',s)
         return 'error'
       }).finally(()=>{

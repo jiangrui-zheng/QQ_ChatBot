@@ -76,6 +76,62 @@ test('full group messages match a direct name even with random participation tur
   assert.ok(f.state.room('group:A').normalAt)
   assert.equal(await f.receive(event('quiet','别人聊周末安排','A','U',false)),'quiet')
 })
+test('ordinary receipts work independently in two groups without models, transcripts or follow-up authority',async()=>{
+  const f=fixture()
+  const testMessage=(group,id='probe')=>event(id,'流萤收件测试',group,'U',false)
+  for(const group of ['A','B']){
+    const s='group:'+group
+    f.state.policy(s,{...allow,probability:0})
+    assert.equal(await f.receive(testMessage(group)),'sent')
+    assert.equal(await f.receive(testMessage(group)),'duplicate')
+    assert.equal(f.state.room(s).normalAt,f.now())
+    assert.equal(f.state.room(s).mentionAt,undefined)
+    assert.deepEqual(f.state.memory(s).history,[])
+    assert.equal(await f.receive(event('next','画图 星星',group,'U',false)),'quiet')
+  }
+  assert.deepEqual(f.sent.map(([target,text])=>[target.targetId,text]),[
+    ['A','收到啦，这条没有 @ 我。'],['B','收到啦，这条没有 @ 我。']])
+  assert.equal(await f.receive(event('at','<@77> 收件测试')),'sent')
+  assert.match(f.sent.at(-1)[1],/收到的是 @ 消息/)
+  assert.equal(await f.receive(event('cost','画图 星空','A','U',false)),'quiet')
+  f.state.policy('group:A',{...allow,names:false})
+  assert.equal(await f.receive(testMessage('A','no-names')),'quiet')
+  f.state.policy('group:B',{...allow,enabled:false})
+  assert.equal(await f.receive(testMessage('B','disabled')),'blocked')
+  assert.equal(f.sent.length,3)
+  assert.equal(f.calls.length,0)
+})
+
+test('per-group full-stream diagnostics distinguish filtered messages, never store text and ignore unknown groups',async()=>{
+  const {admin}=await import('../src/admin.mjs')
+  const {state}=fixture(),runtime={},handlers={},controller=new AbortController()
+  for(const s of ['group:A','group:B'])state.policy(s,{...allow,probability:0})
+  class QQBot {
+    on(k,v){handlers[k]=v}
+    async start(){
+      handlers.ready()
+      await handlers.message({},event('one','私密测试正文','A','PERSON',false))
+      await handlers.message({},{...event('two','测试正文','B','PERSON',false),senderIsBot:true})
+      await handlers.message({},event('three','测试正文','C','PERSON',false))
+      controller.abort()
+    }
+  }
+  await online({state,runtime,controller,env:{QQ_APP_ID:'77'},SDK:{QQBot,GatewayErrorCode:{}}})
+  const {groupIngress}=runtime
+  assert.equal(groupIngress['group:A'].result,'quiet')
+  assert.equal(groupIngress['group:B'].result,'ignored')
+  assert.equal(groupIngress['group:C'],undefined)
+  assert.doesNotMatch(JSON.stringify(groupIngress),/测试正文|PERSON/)
+  const meter=await admin({state,runtime})('/api/meter',{})
+  const activity=meter.activity
+  assert.equal(activity.find(x=>x.id==='group:A').normalAt,Date.parse(groupIngress['group:A'].at))
+  assert.equal(activity.find(x=>x.id==='group:B').normalAt,undefined)
+  assert.doesNotMatch(JSON.stringify(activity),/测试正文|PERSON/)
+  handlers.rawEvent({eventType:'GROUP_DEL_ROBOT',data:{group_openid:'A'}})
+  assert.equal(groupIngress['group:A'],undefined)
+  assert.equal(groupIngress['group:B'].result,'ignored')
+})
+
 test('shutdown keeps the SDK alive until an accepted group reply finishes, even during delivery',async()=>{
   const {state}=fixture()
   state.policy('group:A',allow)
